@@ -647,7 +647,6 @@ export const Home = () => {
           </div>
           <div className="header-actions">
             <label className="project-picker">
-              <span>Project</span>
               <select
                 aria-label="Select project"
                 value={selectedProjectId ?? ''}
