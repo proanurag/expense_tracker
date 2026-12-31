@@ -57,6 +57,78 @@
   gap: 24px;
 }
 
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.project-picker {
+  display: grid;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.project-picker select {
+  min-width: 190px;
+  max-width: 280px;
+  padding: 10px 34px 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.add-project-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 46px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--primary);
+  color: white;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.add-project-button:hover {
+  background: #1e40af;
+}
+
+.project-form {
+  display: grid;
+  gap: 14px;
+}
+
+.project-form label {
+  display: grid;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.project-form input {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+}
+
+.project-form p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+}
+
 .header-title {
   display: flex;
   align-items: center;
@@ -122,6 +194,11 @@
 .refresh-button:hover {
   transform: scale(1.05) rotate(180deg);
   box-shadow: 0 4px 12px rgba(59, 130, 246, 0.2);
+}
+
+.refresh-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .summary-grid {
@@ -1049,6 +1126,37 @@ tbody tr:last-child td {
 
   .header-content {
     align-items: center;
+    flex-wrap: wrap;
+  }
+
+  .header-title {
+    flex: 1 1 100%;
+  }
+
+  .header-actions {
+    width: 100%;
+  }
+
+  .project-picker {
+    flex: 1;
+  }
+
+  .project-picker select {
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+    padding: 9px 8px;
+    font-size: 0.8rem;
+  }
+
+  .header-actions {
+    gap: 8px;
+  }
+
+  .add-project-button {
+    min-height: 42px;
+    padding: 0 10px;
+    font-size: 0.8rem;
   }
 
   .header-title {

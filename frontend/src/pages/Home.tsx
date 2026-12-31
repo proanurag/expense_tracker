@@ -14,6 +14,11 @@ type Expense = {
   date?: string | null
 }
 
+type Project = {
+  id: string
+  name: string
+}
+
 type SanctionedAmount = {
   id: string
   amount: number
@@ -46,6 +51,11 @@ const getToday = () => {
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL
 
+const projectUrl = (path: string, projectId: string | null) => {
+  if (!projectId) throw new Error('Select a project before continuing.')
+  return `${API_BASE_URL}${path}?project_id=${encodeURIComponent(projectId)}`
+}
+
 const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6', '#f97316']
 
 const formatCurrency = (value: number) =>
@@ -64,6 +74,11 @@ const parseDate = (value?: string | null) => {
 }
 
 export const Home = () => {
+  const [projects, setProjects] = useState<Project[]>([])
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null)
+  const activeProjectId = useRef<string | null>(null)
+  const [isProjectModalOpen, setIsProjectModalOpen] = useState(false)
+  const [newProjectName, setNewProjectName] = useState('')
   const [expenses, setExpenses] = useState<Expense[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -116,6 +131,7 @@ export const Home = () => {
   }
 
   const handleEditSave = async (id: string) => {
+    if (!selectedProjectId) return
     setError(null)
     setStatusMessage(null)
     await withLoader(async () => {
@@ -128,7 +144,7 @@ export const Home = () => {
       if (editForm.date.trim()) {
         updatedData['date'] = editForm.date
       }
-      const response = await fetch(`${API_BASE_URL}/expenses/${id}`, {
+      const response = await fetch(projectUrl(`/expenses/${id}`, selectedProjectId), {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -237,23 +253,28 @@ export const Home = () => {
   }
 
   const fetchExpenses = async () => {
+    const projectId = selectedProjectId
+    if (!projectId) return
     await withLoader(async () => {
       setError(null)
-      const response = await fetch(`${API_BASE_URL}/expenses`)
+      const response = await fetch(projectUrl('/expenses', projectId))
       if (!response.ok) {
         throw new Error(`Unable to load expenses: ${response.statusText}`)
       }
       const data: Expense[] = await response.json()
-      setExpenses(data)
+      if (activeProjectId.current === projectId) setExpenses(data)
     })
   }
 
   const fetchSanctionedAmounts = async () => {
-    const response = await fetch(`${API_BASE_URL}/loan/sanctioned-amounts`)
+    const projectId = selectedProjectId
+    if (!projectId) return
+    const response = await fetch(projectUrl('/loan/sanctioned-amounts', projectId))
     if (!response.ok) {
       throw new Error(`Unable to load sanctioned amounts: ${response.statusText}`)
     }
-    setSanctionedAmounts(await response.json())
+    const data: SanctionedAmount[] = await response.json()
+    if (activeProjectId.current === projectId) setSanctionedAmounts(data)
   }
 
   const handleSanctionedEditClick = (item: SanctionedAmount) => {
@@ -262,9 +283,10 @@ export const Home = () => {
   }
 
   const handleSanctionedSave = async (id: string) => {
+    if (!selectedProjectId) return
     setError(null)
     await withLoader(async () => {
-      const response = await fetch(`${API_BASE_URL}/loan/sanctioned-amounts/${id}`, {
+      const response = await fetch(projectUrl(`/loan/sanctioned-amounts/${id}`, selectedProjectId), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ amount: parseFloat(sanctionedEditForm.amount), sanction_date: sanctionedEditForm.date }),
@@ -278,10 +300,11 @@ export const Home = () => {
   }
 
   const handleSanctionedDelete = async (id: string) => {
+    if (!selectedProjectId) return
     if (!window.confirm('Delete this sanctioned amount?')) return
     setError(null)
     await withLoader(async () => {
-      const response = await fetch(`${API_BASE_URL}/loan/sanctioned-amounts/${id}`, { method: 'DELETE' })
+      const response = await fetch(projectUrl(`/loan/sanctioned-amounts/${id}`, selectedProjectId), { method: 'DELETE' })
       if (!response.ok) throw new Error('Unable to delete sanctioned amount')
       setStatusMessage('Sanctioned amount deleted successfully.')
       await fetchSanctionedAmounts()
@@ -289,12 +312,115 @@ export const Home = () => {
   }
 
   useEffect(() => {
-    fetchExpenses()
-    fetchSanctionedAmounts().catch((reason: Error) => setError(reason.message))
+    let active = true
+    const loadProjects = async () => {
+      try {
+        const response = await fetch(`${API_BASE_URL}/projects`)
+        if (!response.ok) throw new Error(`Unable to load projects: ${response.statusText}`)
+        const data: Project[] = await response.json()
+        if (!active) return
+        setProjects(data)
+        const savedProjectId = window.localStorage.getItem('selectedProjectId')
+        const initialProject = data.find(project => project.id === savedProjectId)
+          ?? data.find(project => project.name === 'House Construction')
+          ?? data[0]
+        if (initialProject) {
+          activeProjectId.current = initialProject.id
+          setSelectedProjectId(initialProject.id)
+        }
+      } catch (reason) {
+        if (active) setError(reason instanceof Error ? reason.message : 'Unable to load projects.')
+      }
+    }
+    void loadProjects()
+    return () => { active = false }
   }, [])
 
+  useEffect(() => {
+    if (!selectedProjectId) return
+    activeProjectId.current = selectedProjectId
+    let active = true
+    setLoading(true)
+    setError(null)
+    setExpenses([])
+    setSanctionedAmounts([])
+    setChatMessages([])
+    setChatError(null)
+    setChatLoading(false)
+    setEditId(null)
+    setSanctionedEditId(null)
+    const loadProjectData = async () => {
+      try {
+        const [expensesResponse, sanctionedResponse] = await Promise.all([
+          fetch(projectUrl('/expenses', selectedProjectId)),
+          fetch(projectUrl('/loan/sanctioned-amounts', selectedProjectId)),
+        ])
+        if (!expensesResponse.ok) throw new Error(`Unable to load expenses: ${expensesResponse.statusText}`)
+        if (!sanctionedResponse.ok) throw new Error(`Unable to load sanctioned amounts: ${sanctionedResponse.statusText}`)
+        const [expenseData, sanctionedData]: [Expense[], SanctionedAmount[]] = await Promise.all([
+          expensesResponse.json(),
+          sanctionedResponse.json(),
+        ])
+        if (active) {
+          setExpenses(expenseData)
+          setSanctionedAmounts(sanctionedData)
+        }
+      } catch (reason) {
+        if (active) setError(reason instanceof Error ? reason.message : 'Unable to load project data.')
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void loadProjectData()
+    return () => { active = false }
+  }, [selectedProjectId])
+
+  const handleProjectChange = (projectId: string) => {
+    activeProjectId.current = projectId
+    setSelectedProjectId(projectId)
+    window.localStorage.setItem('selectedProjectId', projectId)
+    setForm({ amount: '', description: '', type: '', name: '', date: '' })
+    setFile(null)
+    setFilters({ search: '', type: '', vendor: '', dateFrom: '', dateTo: '', amountMin: '', amountMax: '', sort: 'newest' })
+    setStatusMessage(null)
+    setError(null)
+    setIsLoanModalOpen(false)
+  }
+
+  const handleCreateProject = async (event: FormEvent) => {
+    event.preventDefault()
+    setError(null)
+    setStatusMessage(null)
+    try {
+      await withLoader(async () => {
+        const response = await fetch(`${API_BASE_URL}/projects`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: newProjectName.trim() }),
+        })
+        const payload = await response.json().catch(() => null)
+        if (!response.ok) {
+          const detail = payload?.detail ?? response.statusText
+          throw new Error(Array.isArray(detail) ? detail.join(', ') : detail)
+        }
+        const project: Project = payload
+        setProjects(current => [...current, project])
+        setNewProjectName('')
+        setIsProjectModalOpen(false)
+        handleProjectChange(project.id)
+        setStatusMessage(`${project.name} created successfully.`)
+      })
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to create project.')
+    }
+  }
+
+  const selectedProject = projects.find(project => project.id === selectedProjectId)
+  const projectLoanLimit = selectedProject?.name === 'House Construction' ? TOTAL_LOAN_AMOUNT : null
   const totalSanctionedAmount = sanctionedAmounts.reduce((sum, item) => sum + item.amount, 0)
-  const remainingLoanAmount = Math.max(TOTAL_LOAN_AMOUNT - totalSanctionedAmount, 0)
+  const remainingLoanAmount = projectLoanLimit === null
+    ? null
+    : Math.max(projectLoanLimit - totalSanctionedAmount, 0)
   const sortedSanctionedAmounts = useMemo(
     () => [...sanctionedAmounts].sort((first, second) => second.sanction_date.localeCompare(first.sanction_date)),
     [sanctionedAmounts],
@@ -342,7 +468,8 @@ export const Home = () => {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `construction-expenses-${getToday()}.csv`
+    const projectSlug = selectedProject?.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project'
+    link.download = `${projectSlug}-expenses-${getToday()}.csv`
     link.click()
     URL.revokeObjectURL(url)
   }
@@ -352,10 +479,11 @@ export const Home = () => {
 
   const handleSanctionedAmountSubmit = async (event: FormEvent) => {
     event.preventDefault()
+    if (!selectedProjectId) return
     setError(null)
     setStatusMessage(null)
     await withLoader(async () => {
-      const response = await fetch(`${API_BASE_URL}/loan/sanctioned-amounts`, {
+      const response = await fetch(projectUrl('/loan/sanctioned-amounts', selectedProjectId), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ amount: parseFloat(newSanctionedAmount), sanction_date: newSanctionedDate }),
@@ -379,6 +507,7 @@ export const Home = () => {
 
   const handleCreateExpense = async (event: FormEvent) => {
     event.preventDefault()
+    if (!selectedProjectId) return
     setError(null)
     setStatusMessage(null)
     await withLoader(async () => {
@@ -390,7 +519,7 @@ export const Home = () => {
       if (form.date.trim()) {
         formData['date'] = form.date
       }
-      const response = await fetch(`${API_BASE_URL}/expenses`, {
+      const response = await fetch(projectUrl('/expenses', selectedProjectId), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -416,6 +545,7 @@ export const Home = () => {
 
   const handleUploadFile = async (event: FormEvent) => {
     event.preventDefault()
+    if (!selectedProjectId) return
     setError(null)
     setStatusMessage(null)
     if (!file) {
@@ -425,7 +555,7 @@ export const Home = () => {
     await withLoader(async () => {
       const uploadData = new FormData()
       uploadData.append('file', file)
-      const response = await fetch(`${API_BASE_URL}/upload`, {
+      const response = await fetch(projectUrl('/upload', selectedProjectId), {
         method: 'POST',
         body: uploadData,
       })
@@ -443,7 +573,8 @@ export const Home = () => {
   const handleChatSubmit = async (event: FormEvent) => {
     event.preventDefault()
     const content = chatInput.trim()
-    if (!content || chatLoading) return
+    if (!content || chatLoading || !selectedProjectId) return
+    const projectId = selectedProjectId
 
     const userMessage: ChatMessage = { role: 'user', content }
     const conversation = [...chatMessages, userMessage].slice(-12)
@@ -452,7 +583,7 @@ export const Home = () => {
     setChatError(null)
     setChatLoading(true)
     try {
-      const response = await fetch(`${API_BASE_URL}/chat`, {
+      const response = await fetch(projectUrl('/chat', projectId), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ messages: conversation }),
@@ -465,20 +596,25 @@ export const Home = () => {
       if (typeof payload?.answer !== 'string' || !payload.answer.trim()) {
         throw new Error('The chat service returned an empty response.')
       }
-      setChatMessages(current => [...current, { role: 'assistant', content: payload.answer }])
+      if (activeProjectId.current === projectId) {
+        setChatMessages(current => [...current, { role: 'assistant', content: payload.answer }])
+      }
     } catch (reason) {
-      setChatError(reason instanceof Error ? reason.message : 'Unable to contact the chat service.')
+      if (activeProjectId.current === projectId) {
+        setChatError(reason instanceof Error ? reason.message : 'Unable to contact the chat service.')
+      }
     } finally {
-      setChatLoading(false)
+      if (activeProjectId.current === projectId) setChatLoading(false)
     }
   }
 
   const handleDeleteIcon = async (event: React.MouseEvent, id: any) => {
     event.preventDefault()
+    if (!selectedProjectId) return
     setError(null)
     setStatusMessage(null)
     await withLoader(async () => {
-      const response = await fetch(`${API_BASE_URL}/expenses/${id}`, {
+      const response = await fetch(projectUrl(`/expenses/${id}`, selectedProjectId), {
         method: 'DELETE',
       })
       if (!response.ok) {
@@ -505,15 +641,64 @@ export const Home = () => {
               <Package size={32} />
             </div>
             <div>
-              <p className="eyebrow">Construction Expense Tracker</p>
-              <h3>Expense Tracker</h3>
+              <p className="eyebrow">Expense Tracker</p>
+              <h3>{projects.find(project => project.id === selectedProjectId)?.name ?? 'Your projects'}</h3>
             </div>
           </div>
-          <button className="refresh-button" onClick={fetchExpenses} title="Refresh data">
-            <RefreshCw size={20} />
-          </button>
+          <div className="header-actions">
+            <label className="project-picker">
+              <span>Project</span>
+              <select
+                aria-label="Select project"
+                value={selectedProjectId ?? ''}
+                onChange={event => handleProjectChange(event.target.value)}
+                disabled={!projects.length}
+              >
+                {projects.map(project => (
+                  <option key={project.id} value={project.id}>{project.name}</option>
+                ))}
+              </select>
+            </label>
+            <button className="add-project-button" onClick={() => setIsProjectModalOpen(true)}>
+              <Plus size={18} /> Add project
+            </button>
+            <button className="refresh-button" onClick={fetchExpenses} title="Refresh data" disabled={!selectedProjectId}>
+              <RefreshCw size={20} />
+            </button>
+          </div>
         </div>
       </header>
+
+      {isProjectModalOpen && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={() => setIsProjectModalOpen(false)}>
+          <section className="loan-modal project-modal" role="dialog" aria-modal="true" aria-labelledby="project-modal-title" onMouseDown={event => event.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <p className="eyebrow">Start tracking separately</p>
+                <h2 id="project-modal-title">Add a project</h2>
+              </div>
+              <button className="modal-close" onClick={() => setIsProjectModalOpen(false)} title="Close">
+                <X size={20} />
+              </button>
+            </div>
+            <form className="project-form" onSubmit={handleCreateProject}>
+              <label>
+                <span>Project name</span>
+                <input
+                  autoFocus
+                  maxLength={100}
+                  value={newProjectName}
+                  onChange={event => setNewProjectName(event.target.value)}
+                  placeholder="e.g. Salon construction or Car"
+                  required
+                />
+              </label>
+              <p>Each project starts with separate expenses and sanctioned amounts. The 78 lakh loan limit stays with House Construction.</p>
+              <button type="submit" className="btn-primary">Create project</button>
+            </form>
+          </section>
+        </div>
+      )}
 
       <section className="summary-grid">
         <article className="summary-card card-primary">
@@ -540,9 +725,9 @@ export const Home = () => {
           </div>
           <button className="loan-summary-button" onClick={() => setIsLoanModalOpen(true)}>
             <span className="card-content">
-              <span>Loan Amount Used of 78 lakhs</span>
+              <span>{projectLoanLimit === null ? 'Sanctioned Amounts' : 'Loan Amount Used of 78 lakhs'}</span>
               <strong>{formatCurrency(totalSanctionedAmount)}</strong>
-              <small>{formatCurrency(remainingLoanAmount)} remaining</small>
+              <small>{remainingLoanAmount === null ? 'No loan limit set' : `${formatCurrency(remainingLoanAmount)} remaining`}</small>
             </span>
           </button>
         </article>
@@ -553,7 +738,9 @@ export const Home = () => {
           <section className="loan-modal" role="dialog" aria-modal="true" aria-labelledby="loan-modal-title" onMouseDown={event => event.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <p className="eyebrow">Loan limit: {formatCurrency(TOTAL_LOAN_AMOUNT)}</p>
+                <p className="eyebrow">
+                  {projectLoanLimit === null ? 'No loan limit set' : `Loan limit: ${formatCurrency(projectLoanLimit)}`}
+                </p>
                 <h2 id="loan-modal-title">Sanctioned amounts</h2>
               </div>
               <button className="modal-close" onClick={() => setIsLoanModalOpen(false)} title="Close">
@@ -585,8 +772,8 @@ export const Home = () => {
               <button type="submit" className="btn-primary">Add amount</button>
             </form>
             <div className="loan-balance">
-              <span>Remaining loan amount</span>
-              <strong>{formatCurrency(remainingLoanAmount)}</strong>
+              <span>{remainingLoanAmount === null ? 'Loan limit' : 'Remaining loan amount'}</span>
+              <strong>{remainingLoanAmount === null ? 'Not set' : formatCurrency(remainingLoanAmount)}</strong>
             </div>
             <div className="sanctioned-history">
               <h3>Previous sanctioned amounts</h3>
